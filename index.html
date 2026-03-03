@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TaxoWordle (Bacteria)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; }
+    .bar { display:flex; gap:8px; align-items:center; margin-bottom: 12px; flex-wrap: wrap; }
+    input { padding:8px; font-size:16px; min-width: 260px; }
+    button { padding:8px 12px; font-size:16px; cursor:pointer; }
+    table { border-collapse: collapse; width: 100%; max-width: 900px; }
+    th, td { border: 1px solid #ccc; padding: 8px; text-align: center; }
+    th.rank { text-align: left; width: 160px; background: #f6f6f6; }
+    td.ok { background: #b7f7b7; }   /* green */
+    td.no { background: #ffb3b3; }   /* red */
+    .meta { color:#666; font-size: 13px; margin-top: 10px; }
+    .small { font-size: 12px; color:#777; }
+  </style>
+</head>
+<body>
+    <h1 id="title">Staphylle</h1>
+  <div class="bar">
+    <label for="guess"><b>Guess bacterium:</b></label>
+    <input id="guess" list="bacteriaList" placeholder="Start typing (e.g., Escherichia coli)"/>
+    <datalist id="bacteriaList"></datalist>
+    <button id="submit">Guess</button>
+    <button id="new">New Game</button>
+    <button id="today">Back to Today’s</button>
+    <span class="small" id="status"></span>
+  </div>
+
+  <table id="grid"></table>
+
+  <div class="meta">
+    MVP notes: cells are green/red per-rank vs the secret. Refresh or click “New Game” for a new secret.
+  </div>
+
+<script src="dictionary.js"></script>
+<script>
+
+const RANKS = ["Domain","Phylum","Class","Order","Family","Genus","Species"];
+const MAX_GUESSES = 10; // optional cap; remove if you want unlimited
+
+// ====== Title ======
+const titleEl = document.getElementById("title");
+
+// ====== State ======
+let secretName = null;
+let secret = null;
+let guesses = []; // array of guessed names
+
+// (Optional) Track which mode you're in; not strictly needed but useful.
+let mode = "daily"; // "daily" | "random"
+
+// ====== DOM ======
+const guessInput = document.getElementById("guess");
+const datalist = document.getElementById("bacteriaList");
+const grid = document.getElementById("grid");
+const statusEl = document.getElementById("status");
+
+// ====== Init datalist ======
+function fillDatalist() {
+  datalist.innerHTML = "";
+  Object.keys(DICT).sort().forEach(name => {
+    const opt = document.createElement("option");
+    opt.value = name;
+    datalist.appendChild(opt);
+  });
+}
+
+// ====== Build/Render table ======
+function render() {
+  // header row: ranks label + each guess as a column header
+  grid.innerHTML = "";
+
+  const thead = document.createElement("tr");
+  const corner = document.createElement("th");
+  corner.className = "rank";
+  corner.textContent = "Rank \\ Guess";
+  thead.appendChild(corner);
+
+  guesses.forEach((g, i) => {
+    const th = document.createElement("th");
+    th.textContent = (i+1) + ". " + g;
+    thead.appendChild(th);
+  });
+
+  grid.appendChild(thead);
+
+  // rank rows
+  RANKS.forEach(rank => {
+    const tr = document.createElement("tr");
+
+    const th = document.createElement("th");
+    th.className = "rank";
+    th.textContent = rank;
+    tr.appendChild(th);
+
+    guesses.forEach(gName => {
+      const g = DICT[gName];
+      const td = document.createElement("td");
+      const match = (g && secret && g[rank] === secret[rank]);
+      td.className = match ? "ok" : "no";
+      td.textContent = g ? g[rank] : "—";
+      tr.appendChild(td);
+    });
+
+    grid.appendChild(tr);
+  });
+
+  statusEl.textContent = `Guesses: ${guesses.length}${MAX_GUESSES ? "/" + MAX_GUESSES : ""}`;
+}
+
+// ====== Game logic ======
+// ====== Deterministic daily seed (America/New_York) ======
+function nyDateISO(d = new Date()) {
+  // en-CA yields YYYY-MM-DD
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(d);
+}
+
+function hash32(str) { // tiny, good-enough 32-bit hash
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed) { // deterministic PRNG
+  return function () {
+    let t = (seed += 0x6D2B79F5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickSecretWithRng(rng) {
+  const names = Object.keys(DICT).sort(); // stable ordering
+  return names[Math.floor(rng() * names.length)];
+}
+
+// ====== Daily game ======
+function startDailyGame() {
+  guesses = [];
+  mode = "daily";
+
+  const dateStr = nyDateISO();
+  const rng = mulberry32(hash32(dateStr));
+  secretName = pickSecretWithRng(rng);
+  secret = DICT[secretName];
+
+  titleEl.textContent = `Staphylle for ${dateStr}`;
+  guessInput.value = "";
+  render();
+}
+
+// ====== Random game ======
+function startRandomGame() {
+  guesses = [];
+  mode = "random";
+
+  const names = Object.keys(DICT);
+  secretName = names[Math.floor(Math.random() * names.length)];
+  secret = DICT[secretName];
+
+  titleEl.textContent = "New Random Staphylle Game";
+  guessInput.value = "";
+  render();
+}
+
+function submitGuess() {
+  const raw = guessInput.value.trim();
+  if (!raw) return;
+
+  if (!(raw in DICT)) {
+    alert("Invalid guess. Pick a bacterium from the dropdown list.");
+    return;
+  }
+
+  if (guesses.includes(raw)) {
+    alert("You already guessed that one.");
+    return;
+  }
+
+  if (MAX_GUESSES && guesses.length >= MAX_GUESSES) {
+    alert("No guesses left. Start a new game.");
+    return;
+  }
+
+  guesses.push(raw);
+  guessInput.value = "";
+  render();
+
+  if (raw === secretName) {
+    alert("You win! 🎉");
+  } else if (MAX_GUESSES && guesses.length >= MAX_GUESSES) {
+    alert("Out of guesses. Secret was: " + secretName);
+  }
+}
+
+// ====== Events ======
+document.getElementById("submit").addEventListener("click", submitGuess);
+document.getElementById("new").addEventListener("click", startRandomGame);
+document.getElementById("today").addEventListener("click", startDailyGame);
+
+guessInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitGuess();
+});
+
+// ====== Boot ======
+fillDatalist();
+startDailyGame();
+</script>
+</body>
+</html>
